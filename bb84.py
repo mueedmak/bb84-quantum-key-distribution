@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import numpy as np
 from typing import List
 import argparse
-import matplotlib.pyplot as plt
 
 # -- Quantum primitives --
 
@@ -55,7 +54,7 @@ class SimulatedQubit(Qubit):
 
     def measure(self) -> bool:
         pr0 = np.abs(self.state[0, 0]) ** 2
-        sample = np.random.random() <= pr0
+        sample = np.random.random() < pr0
         return bool(0 if sample else 1)
 
     def reset(self):
@@ -150,178 +149,110 @@ def send_single_bit_with_bb84_realistic(your_device: QuantumDevice, eve_device: 
 
 # -- Simulation functions --
 
-def simulate_bb84_realistic(n_bits: int, keyFor: str, attm=1, eavesdrop=False):
+def exchange(n_bits: int, eavesdrop: bool):
+    """
+    Run BB84 until there are enough matching bases.
+
+    Returns (alice_key, bob_key, errors, sample_size, rounds). A fifth of the kept
+    bits is compared in public to look for Eve, and then thrown away.
+    """
     your_device = SingleQubitSimulator()
     eve_device = SingleQubitSimulator()
     bob_device = SingleQubitSimulator()
 
-    key = []
-    n_rounds = 0
-    errors = 0
-    sample_size = max(1, n_bits // 5)  # 20% for testing
+    kept = []
+    rounds = 0
+    sample_size = max(1, n_bits // 5)
 
-    while len(key) < n_bits + sample_size:
-        n_rounds += 1
+    while len(kept) < n_bits + sample_size:
+        rounds += 1
         if eavesdrop:
-            ((your_message, your_basis), (bob_measurement, bob_basis)) = send_single_bit_with_bb84_realistic(your_device, eve_device, bob_device)
+            sent, received = send_single_bit_with_bb84_realistic(your_device, eve_device, bob_device)
         else:
-            ((your_message, your_basis), (bob_measurement, bob_basis)) = send_single_bit_with_bb84(your_device, bob_device)
+            sent, received = send_single_bit_with_bb84(your_device, bob_device)
+        if sent[1] == received[1]:
+            kept.append((sent[0], received[0]))
 
-        if your_basis == bob_basis:
-            key.append((your_message, bob_measurement))
+    sample, kept = kept[:sample_size], kept[sample_size:]
+    errors = sum(a != b for a, b in sample)
+    return [a for a, _ in kept], [b for _, b in kept], errors, sample_size, rounds
 
-    sample = key[:sample_size]
-    key = key[sample_size:]
-
-    for (your_bit, bob_bit) in sample:
-        if your_bit != bob_bit:
-            errors += 1
-
-    if attm < 20:
-        colrStr = f"\33[48;5;{n_rounds%216}m\33[38;5;{(n_rounds+15)%216}m"
-        print(f"Took {colrStr}{n_rounds}\33[0m rounds to generate a {n_bits}-bit key for {colrStr}{keyFor}\33[0m.")
-
-    if errors > 0:
-        print(f"\n\33[101mWARNING:\33[0m Detected {errors} errors in the public sample! Likely Eavesdropping!")
-    else:
-        print(f"\n\33[102mNo errors detected. Key is considered secure.\33[0m")
-
-    final_key = [your_bit for (your_bit, bob_bit) in key]
-    return final_key
+def chance_of_detection(sample_size: int) -> float:
+    """Eve picks the wrong basis half the time, and then Bob's bit is wrong half the time,
+    so each compared bit shows her with probability 1/4"""
+    return 1 - 0.75 ** sample_size
 
 # -- Eavesdropping detection statistics --
-def experiment_eavesdropping_detection(num_trials: int, n_bits: int):
-    detections = 0
-    total_errors = []
 
-    print(f"\nRunning {num_trials} experiments with {n_bits}-bit keys and Eve eavesdropping...\n")
+def experiment_eavesdropping_detection(num_trials: int, n_bits: int, chart: str):
+    """Repeat the exchange with Eve listening and save a chart of the errors found"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
 
-    for trial in range(num_trials):
-        your_device = SingleQubitSimulator()
-        eve_device = SingleQubitSimulator()
-        bob_device = SingleQubitSimulator()
+    total_errors = [exchange(n_bits, eavesdrop=True)[2] for _ in range(num_trials)]
+    sample_size = max(1, n_bits // 5)
+    detected = sum(e > 0 for e in total_errors)
+    expected = chance_of_detection(sample_size)
+    print(f"{num_trials} exchanges, {n_bits}-bit keys, {sample_size} bits compared in each, Eve always listening")
+    print(f"Eve was noticed in {detected} of {num_trials} ({detected / num_trials:.1%}). Theory: {expected:.1%}")
 
-        key = []
-        n_rounds = 0
-        errors = 0
-        sample_size = max(1, n_bits // 5)
-
-        while len(key) < n_bits + sample_size:
-            n_rounds += 1
-            ((your_message, your_basis), (bob_measurement, bob_basis)) = send_single_bit_with_bb84_realistic(your_device, eve_device, bob_device)
-            if your_basis == bob_basis:
-                key.append((your_message, bob_measurement))
-
-        sample = key[:sample_size]
-        key = key[sample_size:]
-
-        for (your_bit, bob_bit) in sample:
-            if your_bit != bob_bit:
-                errors += 1
-
-        total_errors.append(errors)
-
-        if errors > 0:
-            detections += 1  # Eve detected
-
-    detection_rate = detections / num_trials * 100
-
-    print(f"\n\33[95mEve was detected in {detections}/{num_trials} runs ({detection_rate:.2f}% detection rate).\33[0m")
-
-    # Optional: Plot histogram
-    plt.hist(total_errors, bins=range(0, max(total_errors)+2), align='left', rwidth=0.8)
-    plt.title("Distribution of Errors Caused by Eve")
-    plt.xlabel("Number of Errors Detected in Sample")
-    plt.ylabel("Frequency")
-    plt.grid(axis='y')
-    plt.show()
+    xs = range(sample_size + 1)
+    fig, ax = plt.subplots(figsize=(8, 4.2), dpi=130)
+    ax.bar(xs, [total_errors.count(x) for x in xs], width=0.7,
+           color=["#c2410c"] + ["#2563eb"] * sample_size)
+    for x in xs:
+        ax.text(x, total_errors.count(x), total_errors.count(x), ha="center", va="bottom")
+    ax.set_xticks(list(xs), ["0\n(Eve missed)"] + [str(x) for x in xs if x])
+    ax.set_title(f"Wrong bits in the {sample_size}-bit public check, {num_trials} exchanges with Eve listening",
+                 loc="left", fontsize=11)
+    ax.set_xlabel("Wrong bits found")
+    ax.set_ylabel("Exchanges")
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(chart)
+    print(f"Chart saved to {chart}")
 
 # -- Main runner --
 
-def printUsage():
-    usage = """
-Usage: python bb84_sim_realistic.py
-Optional arguments:
-  -n <attempts> : number of decryption attempts by Eve (default 1)
-  -m <message>  : secret message to be sent
-"""
-    print(usage)
+def main():
+    parser = argparse.ArgumentParser(description="BB84 quantum key distribution simulator")
+    parser.add_argument("-m", "--message", help="message to send (asked for if left out)")
+    parser.add_argument("-e", "--eavesdrop", action="store_true", help="let Eve listen to the key exchange")
+    parser.add_argument("-t", "--trials", type=int, metavar="N",
+                        help="instead of sending a message, run N exchanges with Eve and save a chart")
+    parser.add_argument("--chart", default="eve_detection.png", help="file name for the chart")
+    parser.add_argument("--seed", type=int, help="make the run repeatable")
+    args = parser.parse_args()
+
+    if args.seed is not None:
+        np.random.seed(args.seed)
+    if args.trials is not None:
+        if args.trials < 1:
+            parser.error("--trials must be at least 1")
+        experiment_eavesdropping_detection(args.trials, 32, args.chart)
+        return
+
+    message = args.message or input("Message to send: ")
+    if not message:
+        parser.error("the message is empty")
+    message_bits = string_to_bits(message)
+
+    alice_key, bob_key, errors, sample_size, rounds = exchange(len(message_bits), args.eavesdrop)
+    print(f"Message:          {message}  ({len(message_bits)} bits)")
+    print(f"Qubits sent:      {rounds}")
+    print(f"Public check:     {errors} of {sample_size} bits wrong")
+    if errors:
+        print("Result:           someone is listening. The key is thrown away and nothing is sent.")
+        return
+
+    encrypted = apply_one_time_pad(message_bits, alice_key)
+    print("Result:           no errors found, so the key is used")
+    print(f"Alice's key:      {convert_to_hex(alice_key)}")
+    print(f"Encrypted:        {convert_to_hex(encrypted)}")
+    print(f"Bob decrypts:     {bits_to_string(apply_one_time_pad(encrypted, bob_key))}")
+    if alice_key != bob_key:
+        print("Eve was listening but the check missed her. Bob's key has errors, so his text is damaged.")
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Realistic BB84 QKD Simulation")
-    parser.add_argument("-n", "--attempts", type=int, default=1, help="Number of decryption attempts by Eve")
-    parser.add_argument("-m", "--message", type=str, help="Message to be sent")
-    parser.add_argument(
-        "-e", "--eavesdrop", action="store_true",
-        help="If set, simulate Eve eavesdropping during key exchange"
-    )
-
-    try:
-        args = parser.parse_args()
-    except:
-        printUsage()
-        exit(1)
-
-    if args.attempts < 1:
-        print("Error: Number of decryption attempts must be at least 1.")
-        exit(1)
-
-    try:
-        # Step 1: Message Setup
-        if args.message:
-            message = args.message
-            print(f"Using provided secret message: \33[1;38;5;82m{message}\33[0m")
-        else:
-            message = input("Enter your secret message: \33[1;38;5;82m")
-            print("\33[0m")
-
-        message_bits = string_to_bits(message)
-        required_bits = len(message_bits)
-
-        # Step 2: Key Generation
-        print(f"\n\33[48;5;18;38;5;33mGenerating a {required_bits}-bit key by simulating BB84...\33[0m")
-        key = simulate_bb84_realistic(required_bits, "Bob", eavesdrop=args.eavesdrop)
-
-        print(f"Got key:                          {convert_to_hex(key)}")
-        print(f"Original message bits:            {convert_to_hex(message_bits)}")
-
-        # Step 3: Encryption
-        encrypted_message = apply_one_time_pad(message_bits, key)
-        print(f"Encrypted message:                \33[1m\33[38;5;33m{convert_to_hex(encrypted_message)}\33[0m\n")
-
-        # Step 4: Eve's Decryption Attempts
-        eveSucceeded = False
-        for i in range(args.attempts):
-            eve_key = simulate_bb84_realistic(required_bits, "Eve", eavesdrop=True)  # Always eavesdrop for Eve's guessing
-            eve_attempt = apply_one_time_pad(encrypted_message, eve_key)
-            print(f"\33[31mEve's\33[0m decryption attempt {i+1}:")
-            if args.attempts < 20:
-                print(f"Eve's random key:                 {convert_to_hex(eve_key)}")
-                print(f"Eve's decrypted bits:             {convert_to_hex(eve_attempt)}")
-            try:
-                eve_text = bits_to_string(eve_attempt)
-                print(f"Eve's decrypted text:            \33[1m\33[38;5;124m{eve_text}\33[0m")
-            except:
-                print("Eve's decrypted text:            [Invalid UTF-8 sequence]")
-            if eve_attempt == message_bits:
-                print("\n\33[101mEve successfully decrypted the message!\33[0m")
-                eveSucceeded = True
-                break
-
-        # Step 5: Legitimate Receiver's Decryption
-        print("\n\33[32mLegitimate receiver's\33[0m decryption:")
-        decrypted_message = apply_one_time_pad(encrypted_message, key)
-        decrypted_text = bits_to_string(decrypted_message)
-        print(f"Decrypted message:                \33[1m\33[38;5;82m{decrypted_text}\33[0m")
-
-        if decrypted_text != message:
-            print("Warning: Decryption verification failed!")
-        else:
-            print("\33[102mDecryption successful!\33[0m")
-
-        # Step 6: Optional: Eavesdropping Detection Statistics
-        if args.eavesdrop:
-            experiment_eavesdropping_detection(num_trials=50, n_bits=32)
-
-    except Exception as e:
-        print(f"Error occurred: {str(e)}")
+    main()

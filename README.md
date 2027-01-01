@@ -1,191 +1,68 @@
 # BB84 Quantum Key Distribution Simulator
 
-A Python implementation of the **BB84 Quantum Key Distribution (QKD) protocol**, demonstrating secure quantum key exchange, eavesdropping detection, and secure communication principles. This project simulates how two parties establish a shared secret key while detecting interception attempts using the fundamental laws of quantum mechanics.
+BB84 lets two people agree on a secret key and notice if someone listened in. This Python program simulates it one qubit at a time, uses the key to encrypt a message, and measures how often the listener is caught.
 
----
+Made for the Information Security course at FAST-NUCES Islamabad.
 
-## Overview
+![How often Eve is noticed](docs/eve_detection.png)
 
-Quantum Key Distribution (QKD) provides a fundamentally secure method for exchanging cryptographic keys. Unlike traditional public-key cryptography, BB84 relies on quantum mechanics to detect eavesdropping rather than computational hardness.
+## The idea
 
-This project implements a complete simulation of the BB84 protocol, including quantum state preparation, basis selection, key generation, and interception detection.
+1. Alice sends random bits, each encoded in one of two bases picked at random.
+2. Bob measures each one in a random basis. They compare bases in public and keep the matches, about half.
+3. Eve has to guess the basis too. When she guesses wrong, she disturbs the qubit, and a quarter of the kept bits end up wrong.
+4. Alice and Bob compare a fifth of the kept bits. Any error means the key is thrown away.
 
----
+Each compared bit has a 25% chance of showing Eve, so checking *n* bits catches her with probability 1 − 0.75ⁿ. In 1,000 simulated exchanges with 6 bits checked, she was noticed 81.6% of the time. The formula gives 82.2%.
 
-## Features
+## Run it
 
-- Complete BB84 Quantum Key Distribution simulation
-- Random bit generation
-- Random basis selection
-- Quantum state encoding
-- Receiver measurement simulation
-- Shared secret key generation
-- Basis reconciliation
-- Eavesdropping detection simulation
-- Quantum Bit Error Rate (QBER) calculation
-- Secure key extraction
-- Interactive demonstration
-
----
-
-## Technologies Used
-
-- Python 3
-- Random module
-- Quantum Cryptography concepts
-- BB84 Protocol
-- Information Security
-
----
-
-## Project Workflow
-
-1. Alice generates random bits.
-2. Alice randomly selects quantum bases.
-3. Bits are encoded into quantum states.
-4. Quantum states are transmitted.
-5. Bob randomly selects measurement bases.
-6. Bob measures incoming qubits.
-7. Alice and Bob publicly compare bases.
-8. Matching bases are kept.
-9. Shared secret key is generated.
-10. Error rate is calculated.
-11. Presence of an eavesdropper is detected if the error exceeds the threshold.
-
----
-
-## BB84 Protocol
-
-The implementation follows the standard BB84 protocol:
-
-- Random bit generation
-- Random basis selection
-- Quantum state preparation
-- Quantum transmission
-- Measurement
-- Basis reconciliation
-- Key sifting
-- Error estimation
-- Secure key generation
-
----
-
-## Security Features
-
-- Quantum eavesdropping detection
-- Secure key exchange
-- Random basis selection
-- Quantum Bit Error Rate (QBER) analysis
-- Privacy-preserving communication
-- No shared secret required before communication
-
----
-
-## Applications
-
-- Secure key exchange
-- Quantum communication
-- Government communications
-- Financial systems
-- Military communications
-- Future quantum internet
-- Research and education
-
----
-
-## Project Structure
-
-```
-.
-├── bb84.py
-├── Project Presentation.pptx
-└── README.md
-```
-
----
-
-## Requirements
-
-- Python 3.x
-
-No external libraries are required.
-
----
-
-## Running the Project
-
-Clone the repository:
+You need Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/mueedmak/bb84-quantum-key-distribution.git
-```
-
-Navigate to the project directory:
-
-```bash
 cd bb84-quantum-key-distribution
+pip install -r requirements.txt
+python bb84.py -m "hello Bob" --seed 1
 ```
 
-Run the simulator:
+```text
+Message:          hello Bob  (72 bits)
+Qubits sent:      175
+Public check:     0 of 14 bits wrong
+Result:           no errors found, so the key is used
+Alice's key:      0x9c24b99712c5fda54a
+Encrypted:        0xf441d5fb7de5bfca28
+Bob decrypts:     hello Bob
+```
+
+Now let Eve listen:
 
 ```bash
-python bb84.py
+python bb84.py -m "hello Bob" --eavesdrop --seed 1
 ```
 
----
+```text
+Message:          hello Bob  (72 bits)
+Qubits sent:      142
+Public check:     6 of 14 bits wrong
+Result:           someone is listening. The key is thrown away and nothing is sent.
+```
 
-## Expected Output
+`python bb84.py --trials 1000` repeats the exchange and draws the chart above. To run the tests, `pip install pytest`, then `pytest`.
 
-The simulator demonstrates:
+## Limits
 
-- Alice's generated bits
-- Alice's selected bases
-- Bob's measurement bases
-- Measured bits
-- Matching bases
-- Shared secret key
-- Quantum Bit Error Rate (QBER)
-- Eavesdropping detection results
+- The qubits are simulated with NumPy. No quantum hardware is involved.
+- The channel has no noise, so every error points to Eve. Real systems accept some errors, then correct them and shorten the key.
+- The public messages are assumed to be genuine. Real BB84 has to authenticate them.
 
----
+## Team
 
-## Learning Outcomes
+| Name | Work |
+|---|---|
+| Abdul Mueed Malik | Topic research, encryption and decryption |
+| Abdullah Nadeem | BB84 protocol |
+| Muhammad Musaab | Simulation and eavesdropping |
 
-- Quantum Cryptography fundamentals
-- Quantum Key Distribution (QKD)
-- BB84 protocol implementation
-- Quantum communication principles
-- Secure key exchange
-- Information security concepts
-- Quantum eavesdropping detection
-
----
-
-## Future Improvements
-
-- Graphical user interface
-- Multi-user quantum communication
-- BBM92 protocol implementation
-- E91 Quantum Key Distribution
-- Quantum channel noise simulation
-- Error correction
-- Privacy amplification
-- Qiskit integration for quantum simulation
-
----
-
-## Author
-
-**Abdul Mueed Malik**
-
-BS Cyber Security
-
-FAST – National University of Computer and Emerging Sciences
-
-Islamabad Campus
-
----
-
-## License
-
-This project was developed for educational purposes as part of the **Information Security** course.
+In January 2027 I tidied the code, added the tests and the chart, and made the program stop when it finds Eve. The [presentation](Project%20Presentation.pptx) is the original.
